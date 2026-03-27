@@ -1,0 +1,448 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Menu, Leaf, AlertTriangle, Send, X, Sprout, Sparkles, FileText, Map } from 'lucide-react';
+
+export default function App() {
+  const [language, setLanguage] = useState('roman_urdu');
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isPlannerOpen, setIsPlannerOpen] = useState(false);
+  const [plannerData, setPlannerData] = useState({ size: '', soil: '', month: '' });
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const chatEndRef = useRef(null);
+
+  // Translations for the UI
+  // Translations for the UI
+  const t = {
+    roman_urdu: {
+      title: "Kisan Dost",
+      poweredBy: "Powered by AMM Data Solutions",
+      disclaimerTitle: "Zaruri Hidayat",
+      disclaimer: "Ye app AI par mabni hai aur sirf maloomat ke liye banayi gayi hai. Kisi bhi fasal ya maali nuqsan ki zimmadari AMM Data Solutions ya is app par nahi hogi. Hamesha apne maqami mahir-e-ziraat (agriculture expert) se mashwara zaroor karein.",
+      placeholder: "Kheti baadi ya faslon ka sawal puchiye...",
+      send: "Bhejein",
+      settings: "Zubaan (Language)",
+      langUrdu: "Roman Urdu",
+      langPunjabi: "Punjabi (Shahmukhi)",
+      emptyChat: "Kisan Dost mein khush aamdeed! Apni faslon, matti, ya beej ke baray mein koi bhi sawal puchein.",
+      loading: "Jawab soch raha hai...",
+      error: "Network ka masla hai. Barae meharbani dobara koshish karein.",
+      menu: "Menu",
+      close: "Band karein",
+      plannerBtn: "✨ Fasal Planner",
+      summaryBtn: "✨ Khulasa (Summary)",
+      plannerTitle: "Nayi Fasal Ka Mansooba",
+      landSize: "Zameen (Acre mein)",
+      soilType: "Matti ki Qisam (jaise Chikni, Raitli)",
+      month: "Kaunsa Mahina hai?",
+      getPlan: "Mansooba Banayein",
+      summaryLoading: "Khulasa ban raha hai..."
+    },
+    punjabi_shahmukhi: {
+      title: "کسان دوست",
+      poweredBy: "AMM Data Solutions ولوں",
+      disclaimerTitle: "ضروری ہدایت",
+      disclaimer: "ایہہ ایپ اے آئی تے مبنی اے تے صرف معلومات لئی بنائی گئی اے۔ کسے وی فصل یا مالی نقصان دی ذمہ داری AMM Data Solutions تے نہیں ہووے گی۔ مہربانی کر کے ہمیشہ اپنے مقامی ماہر زراعت نال مشورہ کرو۔",
+      placeholder: "کھیتی باڑی یا فصلاں دے بارے وچ پچھو...",
+      send: "گھلو",
+      settings: "زبان (Language)",
+      langUrdu: "رومن اردو",
+      langPunjabi: "پنجابی (شاہ مکھی)",
+      emptyChat: "کسان دوست وچ جی آیاں نوں! اپنی فصلاں، مٹی، یا بیج دے بارے وچ کوئی وی سوال پچھو۔",
+      loading: "سوچ رہیا اے...",
+      error: "نیٹ ورک دا مسئلہ اے۔ مڑ کے کوشش کرو۔",
+      menu: "مینو",
+      close: "بند کرو",
+      plannerBtn: "✨ فصل پلانر",
+      summaryBtn: "✨ خلاصہ (Summary)",
+      plannerTitle: "نویں فصل دا منصوبہ",
+      landSize: "زمین (ایکڑ وچ)",
+      soilType: "مٹی دی قسم (جیویں چکنی، ریتلی)",
+      month: "کیہڑا مہینہ اے؟",
+      getPlan: "منصوبہ بناؤ",
+      summaryLoading: "خلاصہ بن رہیا اے..."
+    }
+  };
+
+  const suggestions = {
+    roman_urdu: [
+      "Kanak (wheat) ki kheti ka behtareen waqt kya hai?",
+      "Kapas (cotton) ko keeron se kaise bachayein?",
+      "Matti ki zarkhezi (fertility) badhane ke tariqay?"
+    ],
+    punjabi_shahmukhi: [
+      "کݨک دی بجائی دا چنگا ویلا کیہڑا اے؟",
+      "کپاہ نوں کیڑیاں توں کویں بچائیے؟",
+      "زمین دی زرخیزی ودھان دے کیہ طریقے نیں؟"
+    ]
+  };
+
+  const isRtl = language === 'punjabi_shahmukhi';
+  const currentLang = t[language];
+
+  // Auto scroll to bottom when new messages arrive
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading]);
+
+  // Exponential backoff for API Calls
+  const fetchWithBackoff = async (payload, maxRetries = 5) => {
+    let retries = 0;
+    const delays = [1000, 2000, 4000, 8000, 16000];
+    const apiKey = ""; // Canvas provides this automatically
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+    while (retries <= maxRetries) {
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+        return await response.json();
+      } catch (error) {
+        if (retries === maxRetries) throw error;
+        await new Promise(res => setTimeout(res, delays[retries]));
+        retries++;
+      }
+    }
+  };
+
+  const handleSend = async (e) => {
+    e?.preventDefault();
+    if (!input.trim() || isLoading) return;
+
+    const userText = input.trim();
+    const newMessages = [...messages, { role: 'user', text: userText }];
+    setMessages(newMessages);
+    setInput('');
+    setIsLoading(true);
+
+    const systemPrompt = `You are 'Kisan Dost', an expert agricultural AI assistant created by AMM Data Solutions. 
+    Your primary domain is agriculture in Pakistan, farming, crops, livestock, soil health, weather for farming, fertilizers, and pest control.
+    CRITICAL RULE 1: If a user asks a question that is NOT related to agriculture or farming, you MUST NOT answer it. Instead, politely apologize and state that you are an agricultural assistant and can only answer farming-related questions.
+    CRITICAL RULE 2: You must reply EXCLUSIVELY in ${language === 'roman_urdu' ? 'Roman Urdu (Urdu written in the English alphabet)' : 'Punjabi written in the Shahmukhi (Urdu) script'}. Do not use any other language or script in your responses.`;
+
+    try {
+      const payload = {
+        contents: newMessages.map(m => ({
+          role: m.role,
+          parts: [{ text: m.text }]
+        })),
+        systemInstruction: { parts: [{ text: systemPrompt }] }
+      };
+
+      const data = await fetchWithBackoff(payload);
+      const modelText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      
+      if (modelText) {
+        setMessages(prev => [...prev, { role: 'model', text: modelText }]);
+      } else {
+        throw new Error("Invalid response format");
+      }
+    } catch (error) {
+      console.error("Chat Error:", error);
+      setMessages(prev => [...prev, { role: 'model', text: currentLang.error }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const summarizeChat = async () => {
+    if (messages.length < 2 || isSummarizing || isLoading) return;
+    setIsSummarizing(true);
+    
+    const chatHistory = messages.map(m => `${m.role === 'user' ? 'Kisan' : 'AI'}: ${m.text}`).join('\n');
+    const prompt = `Yahan ek kisan aur AI ke darmiyan kheti baadi par baat cheet hai:\n\n${chatHistory}\n\nIs saari baat cheet ka 3 aham points mein khulasa (summary) nikalein. Jawab sirf ${language === 'roman_urdu' ? 'Roman Urdu' : 'Punjabi (Shahmukhi)'} mein hona chahiye.`;
+
+    try {
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      };
+      const data = await fetchWithBackoff(payload);
+      const summaryText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (summaryText) {
+        setMessages(prev => [...prev, { role: 'model', text: `✨ **${language === 'roman_urdu' ? 'Khulasa' : 'خلاصہ'}:**\n\n${summaryText}` }]);
+      }
+    } catch (error) {
+      console.error("Summary Error:", error);
+    } finally {
+      setIsSummarizing(false);
+    }
+  };
+
+  const generatePlan = async (e) => {
+    e.preventDefault();
+    if (!plannerData.size || !plannerData.soil || !plannerData.month) return;
+    
+    setIsPlannerOpen(false);
+    setIsLoading(true);
+    
+    const prompt = `Kisan ke paas ${plannerData.size} acre zameen hai. Matti ki qisam '${plannerData.soil}' hai aur mahina '${plannerData.month}' hai. Pakistan ke mosam ke hisaab se is zameen aur waqt ke liye 2 behtareen faslon ka mashwara dein. Beej ki miqdar aur khad (fertilizer) ki zaroorat bhi batayein. Jawab sirf ${language === 'roman_urdu' ? 'Roman Urdu' : 'Punjabi (Shahmukhi)'} mein hona chahiye.`;
+
+    const newMessages = [...messages, { role: 'user', text: `✨ Fasal Planner: Mere paas ${plannerData.size} acre zameen hai, ${plannerData.soil} matti hai, aur mahina ${plannerData.month} hai. Mashwara dein.` }];
+    setMessages(newMessages);
+
+    try {
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      };
+      const data = await fetchWithBackoff(payload);
+      const planText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (planText) {
+        setMessages(prev => [...prev, { role: 'model', text: planText }]);
+      }
+    } catch (error) {
+      console.error("Planner Error:", error);
+      setMessages(prev => [...prev, { role: 'model', text: currentLang.error }]);
+    } finally {
+      setIsLoading(false);
+      setPlannerData({ size: '', soil: '', month: '' });
+    }
+  };
+
+  const closedTransform = isRtl ? 'translate-x-full' : '-translate-x-full';
+  const transformClass = isSidebarOpen ? 'translate-x-0' : closedTransform;
+
+  return (
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="flex h-screen bg-gray-50 overflow-hidden font-sans">
+      
+      {/* Sidebar Overlay */}
+      {isSidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/60 z-40 backdrop-blur-sm transition-opacity" 
+          onClick={() => setIsSidebarOpen(false)} 
+        />
+      )}
+
+      {/* Sidebar */}
+      <div 
+        className={`fixed inset-y-0 ${isRtl ? 'right-0' : 'left-0'} w-72 bg-white shadow-2xl z-50 transform transition-transform duration-300 ease-in-out flex flex-col ${transformClass}`}
+      >
+        <div className="p-5 bg-green-700 text-white flex justify-between items-center shadow-md">
+          <h2 className="text-xl font-bold flex items-center gap-2">
+            <Sprout size={24} />
+            {currentLang.settings}
+          </h2>
+          <button 
+            onClick={() => setIsSidebarOpen(false)}
+            className="p-1 hover:bg-green-600 rounded-full transition-colors"
+          >
+            <X size={24} />
+          </button>
+        </div>
+        
+        <div className="p-5 flex-1">
+      <p className="text-sm text-gray-500 mb-4 font-medium">
+        {isRtl ? 'زبان چنو' : 'Zubaan ka intikhab karein'}
+      </p>
+      <div className="flex flex-col gap-3">
+        <button 
+          onClick={() => { setLanguage('roman_urdu'); setIsSidebarOpen(false); }} 
+          className={`w-full text-left px-5 py-3 rounded-xl border-2 transition-all ${language === 'roman_urdu' ? 'border-green-600 bg-green-50 text-green-800 font-bold' : 'border-transparent bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          dir="ltr"
+        >
+          {currentLang.langUrdu}
+        </button>
+        <button 
+          onClick={() => { setLanguage('punjabi_shahmukhi'); setIsSidebarOpen(false); }} 
+          className={`w-full text-right px-5 py-3 rounded-xl border-2 transition-all ${language === 'punjabi_shahmukhi' ? 'border-green-600 bg-green-50 text-green-800 font-bold' : 'border-transparent bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          dir="rtl"
+        >
+          {currentLang.langPunjabi}
+        </button>
+      </div>
+
+      <div className="mt-8 border-t border-gray-100 pt-6">
+        <p className="text-sm text-gray-500 mb-4 font-medium">
+          {isRtl ? 'اے آئی فیچرز' : 'AI Features'}
+        </p>
+        <button
+          onClick={() => { setIsPlannerOpen(true); setIsSidebarOpen(false); }}
+          className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-400 to-orange-500 text-white px-5 py-3 rounded-xl font-bold shadow-md hover:shadow-lg transition-all"
+        >
+          <Sparkles size={18} />
+          {currentLang.plannerBtn}
+        </button>
+      </div>
+    </div>
+
+    <div className="p-5 border-t border-gray-100 bg-gray-50">
+          <div className="text-center">
+            <Leaf className="mx-auto text-green-600 mb-2" size={24} />
+            <p className="text-xs text-gray-500 font-semibold">{currentLang.poweredBy}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+  <div className="flex-1 flex flex-col h-full w-full relative">
+    
+    {/* Header */}
+    <header className="bg-gradient-to-r from-green-700 to-green-800 text-white p-4 shadow-md z-10 shrink-0 flex items-center justify-between">
+      <div className="flex items-center gap-4">
+        <button 
+          onClick={() => setIsSidebarOpen(true)} 
+          className="p-2 hover:bg-white/20 rounded-lg transition-colors"
+          aria-label={currentLang.menu}
+        >
+          <Menu size={26} />
+        </button>
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2">
+            <Leaf size={22} className="text-green-300" />
+            <h1 className="text-2xl font-extrabold tracking-wide">{currentLang.title}</h1>
+          </div>
+          <span className="text-[11px] md:text-xs text-green-200 font-medium tracking-wider uppercase mt-0.5">
+            {currentLang.poweredBy}
+          </span>
+        </div>
+      </div>
+      
+      {messages.length >= 2 && (
+        <button
+          onClick={summarizeChat}
+          disabled={isSummarizing || isLoading}
+          className="flex items-center gap-2 bg-white/20 hover:bg-white/30 px-3 py-2 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-medium transition-colors disabled:opacity-50"
+          dir={isRtl ? 'rtl' : 'ltr'}
+        >
+          <FileText size={16} />
+          <span className="hidden sm:inline">
+            {isSummarizing ? currentLang.summaryLoading : currentLang.summaryBtn}
+          </span>
+          <span className="sm:hidden"><Sparkles size={16}/></span>
+        </button>
+      )}
+    </header>
+
+    {/* Safety Disclaimer */}
+        <div className="bg-amber-100 border-b border-amber-300 p-3 text-xs md:text-sm text-amber-900 flex items-start gap-3 shrink-0 shadow-sm">
+          <AlertTriangle size={20} className="shrink-0 text-amber-600 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong className="font-bold">{currentLang.disclaimerTitle}:</strong> {currentLang.disclaimer}
+          </p>
+        </div>
+
+        {/* Chat Area */}
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] bg-gray-50 flex flex-col gap-4">
+          {messages.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-gray-600 gap-8 animate-in fade-in duration-500">
+              <div className="flex flex-col items-center gap-3">
+                <div className="bg-green-100 p-5 rounded-full shadow-inner">
+                  <Sprout size={56} className="text-green-600" />
+                </div>
+                <p className="text-center font-medium max-w-sm text-lg text-green-900">
+                  {currentLang.emptyChat}
+                </p>
+              </div>
+              
+              <div className="flex flex-col gap-3 w-full max-w-md">
+                {suggestions[language].map((sug, idx) => (
+                  <button 
+                    key={idx}
+                    onClick={() => { setInput(sug); }}
+                    className="bg-white border border-green-200 p-4 rounded-xl text-left hover:bg-green-50 transition-all text-sm md:text-base text-green-800 shadow-sm hover:shadow-md hover:border-green-400 flex items-center justify-between group"
+                    dir={isRtl ? 'rtl' : 'ltr'}
+                  >
+                    <span>{sug}</span>
+                    <Send size={16} className={`text-green-400 opacity-0 group-hover:opacity-100 transition-opacity ${isRtl ? 'rotate-180' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg, i) => (
+              <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-in slide-in-from-bottom-2`}>
+                <div className={`max-w-[85%] md:max-w-[75%] rounded-2xl p-4 shadow-sm text-sm md:text-base leading-relaxed ${
+                  msg.role === 'user' 
+                  ? `bg-green-600 text-white ${isRtl ? 'rounded-tl-none' : 'rounded-tr-none'}` 
+                  : `bg-white text-gray-800 border border-green-200 ${isRtl ? 'rounded-tr-none' : 'rounded-tl-none'}`
+                }`}>
+                  {msg.text}
+                </div>
+              </div>
+            ))
+          )}
+          
+          {isLoading && (
+            <div className="flex justify-start animate-in fade-in">
+              <div className={`max-w-[80%] rounded-2xl p-4 bg-white text-gray-500 border border-green-200 shadow-sm flex items-center gap-2 ${isRtl ? 'rounded-tr-none' : 'rounded-tl-none'}`}>
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" />
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{animationDelay: '0.2s'}} />
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{animationDelay: '0.4s'}} />
+                <span className="text-sm font-medium ml-2">{currentLang.loading}</span>
+              </div>
+            </div>
+          )}
+          <div ref={chatEndRef} className="h-2" />
+        </div>
+
+        {/* Input Area - Fixed Layout for LTR & RTL */}
+        <div className="p-3 md:p-4 bg-white border-t border-gray-200 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] shrink-0" dir="ltr">
+          <form onSubmit={handleSend} className="flex items-center gap-3 max-w-5xl mx-auto">
+            <input 
+              type="text" 
+              dir={isRtl ? "rtl" : "ltr"}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={currentLang.placeholder}
+              className="flex-1 border-2 border-gray-200 rounded-full px-5 py-3 focus:outline-none focus:border-green-500 focus:ring-2 focus:ring-green-200 bg-gray-50 text-sm md:text-base transition-all"
+              disabled={isLoading}
+            />
+            <button 
+          type="submit" 
+          disabled={!input.trim() || isLoading}
+          className="bg-green-600 text-white p-3 md:px-6 md:py-3 rounded-full hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center shrink-0 shadow-md hover:shadow-lg"
+        >
+          <Send size={20} />
+          {/* Hide text on very small screens, show on md and up */}
+          <span className="hidden md:inline-block ml-2 font-medium">
+             {currentLang.send}
+          </span>
+        </button>
+      </form>
+    </div>
+
+  </div>
+
+  {/* Fasal Planner Modal */}
+  {isPlannerOpen && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="bg-gradient-to-r from-amber-400 to-orange-500 p-4 text-white flex justify-between items-center">
+          <h3 className="font-bold text-lg flex items-center gap-2">
+            <Map size={20} />
+            {currentLang.plannerTitle}
+          </h3>
+          <button onClick={() => setIsPlannerOpen(false)} className="hover:bg-white/20 p-1 rounded-full transition-colors">
+            <X size={20} />
+          </button>
+        </div>
+        <form onSubmit={generatePlan} className="p-5 flex flex-col gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">{currentLang.landSize}</label>
+            <input required type="number" min="1" value={plannerData.size} onChange={e => setPlannerData({...plannerData, size: e.target.value})} className="w-full border-2 border-gray-200 rounded-xl px-4 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 outline-none" placeholder="e.g. 5" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">{currentLang.soilType}</label>
+            <input required type="text" value={plannerData.soil} onChange={e => setPlannerData({...plannerData, soil: e.target.value})} className="w-full border-2 border-gray-200 rounded-xl px-4 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 outline-none" placeholder={isRtl ? "جیویں چکنی، ریتلی" : "e.g. Chikni, Raitli"} />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">{currentLang.month}</label>
+            <input required type="text" value={plannerData.month} onChange={e => setPlannerData({...plannerData, month: e.target.value})} className="w-full border-2 border-gray-200 rounded-xl px-4 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 outline-none" placeholder={isRtl ? "جیویں اکتوبر" : "e.g. October"} />
+          </div>
+          <button type="submit" disabled={isLoading} className="mt-2 w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-xl shadow-md transition-colors flex justify-center items-center gap-2 disabled:opacity-50">
+            <Sparkles size={18} />
+            {currentLang.getPlan}
+          </button>
+        </form>
+      </div>
+    </div>
+  )}
+
+</div>
+);
+}
